@@ -30,6 +30,13 @@ label>*{font-weight:400;margin-top:4px}
 .screen{position:relative;aspect-ratio:16/9;max-height:44vh;width:100%;background:#0b0e24}
 .screen iframe,#player{position:absolute;inset:0;width:100%;height:100%;border:0}
 .blank{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:#c9cef5}
+.screen{overflow:hidden}
+#pad{position:absolute;inset:0;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#slowMark{position:absolute;left:10px;top:10px;padding:2px 10px;border-radius:8px;background:var(--hot);color:#14183a;font-weight:700;font-size:14px;pointer-events:none}
+.ctl{display:grid;grid-template-columns:minmax(0,1fr) 84px 104px;gap:8px;padding:8px 12px 0}
+.ctl button{background:var(--hot);color:#14183a;padding:0 8px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.ctl select{background:#262c5c;color:#fff;border:0;padding:0 8px}
+.ctl #keep{grid-column:1/-1;touch-action:auto}
 .now{display:flex;align-items:center;gap:8px;padding:8px 12px}
 .now p{margin:0;flex:1;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .now button{background:#262c5c;color:#fff}
@@ -78,7 +85,8 @@ details[open] summary::before{content:"−"}
 </header>
 <div class="wrap">
   <div class="stage">
-    <div class="screen"><div id="player"></div><div class="blank" id="blank">위에 유튜브 주소를 넣으면<br>여기에서 영상이 열려요</div></div>
+    <div class="screen"><div id="player"></div><div class="blank" id="blank">위에 유튜브 주소를 넣으면<br>여기에서 영상이 열려요</div><div id="pad" hidden></div><span id="slowMark" hidden></span></div>
+    <div class="ctl"><button id="hold" type="button">꾹 누르면 느리게</button><select id="rate" aria-label="느린 재생 속도"><option value="0.25">0.25배</option><option value="0.5" selected>0.5배</option><option value="0.75">0.75배</option></select><select id="zoom" aria-label="화면 확대"><option value="1">확대 끔</option><option value="1.5">1.5배</option><option value="2">2배</option><option value="2.5">2.5배</option><option value="3">3배</option></select><button id="keep" type="button" hidden>이 장면에 확대 위치 저장</button></div>
     <div class="now"><p id="now">재생 중인 장면 없음</p><button id="prev" aria-label="이전 장면">이전</button><button id="next" aria-label="다음 장면">다음</button></div>
   </div>
   <main>
@@ -98,7 +106,7 @@ details[open] summary::before{content:"−"}
       </form>
       <details><summary>시간 목록 한꺼번에 넣기</summary>
         <label>한 줄에 장면 하나씩<textarea id="bulk" rows="5" placeholder="3:15~4:02 첫 등장&#10;10:20 웃는 장면"></textarea></label>
-        <p class="dim">끝 시간이 없으면 시작부터 20초로 저장해요. 인물은 위에 적은 이름으로 들어가요.</p>
+        <p class="dim">끝 시간이 없으면 시작부터 20초로 저장해요. 줄 끝에 [왼쪽], [가운데], [오른쪽]을 적으면 그쪽을 2배로 확대해요. 인물은 위에 적은 이름으로 들어가요.</p>
         <button id="bulkGo">목록 저장</button>
       </details>
     </section>
@@ -127,7 +135,8 @@ const $=i=>document.getElementById(i),KEY='choiae-clips-v1';
 let clips=[],titles={},player,ready=false,vid=null,pending=null,editing=null,queue=[],pos=-1,armed=false,skipT;
 try{const d=JSON.parse(localStorage.getItem(KEY));if(d){clips=clean(d.clips);titles=d.titles||{}}}catch{}
 
-function clean(a){return (Array.isArray(a)?a:[]).filter(c=>c&&/^[\w-]{11}$/.test(c.v)&&Number.isFinite(c.s)&&Number.isFinite(c.e)&&c.s>=0&&c.e>c.s).map(c=>({id:String(c.id||uid()),v:c.v,s:c.s,e:c.e,who:String(c.who||''),memo:String(c.memo||''),tags:Array.isArray(c.tags)?c.tags.map(String):[],at:Number(c.at)||0}))}
+function clean(a){return (Array.isArray(a)?a:[]).filter(c=>c&&/^[\w-]{11}$/.test(c.v)&&Number.isFinite(c.s)&&Number.isFinite(c.e)&&c.s>=0&&c.e>c.s).map(c=>({id:String(c.id||uid()),v:c.v,s:c.s,e:c.e,who:String(c.who||''),memo:String(c.memo||''),tags:Array.isArray(c.tags)?c.tags.map(String):[],at:Number(c.at)||0,z:cz(c.z)}))}
+function cz(z){return z&&[1.5,2,2.5,3].includes(z.k)&&Number.isFinite(z.x)&&Number.isFinite(z.y)?{k:z.k,x:Math.min(100,Math.max(0,z.x)),y:Math.min(100,Math.max(0,z.y))}:null}
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,8)}
 function store(){try{localStorage.setItem(KEY,JSON.stringify({clips,titles}));return true}catch{note('이 브라우저에 저장하지 못했어요. 비공개 창이라면 일반 창에서 열어 주세요.');return false}}
 function sec(t){t=String(t).trim();if(!/^\d+(:\d{1,2}){0,2}(\.\d+)?$/.test(t))return NaN;return t.split(':').reduce((a,b)=>a*60+Number(b),0)}
@@ -158,16 +167,32 @@ function go(v,t){const same=v===vid&&ready&&!pending;vid=v;$('blank').hidden=tru
   if(same&&player.getPlayerState()>0){player.seekTo(t,true);player.playVideo()}else player.loadVideoById({videoId:v,startSeconds:t})}
 const time=()=>ready&&player.getCurrentTime?player.getCurrentTime():NaN;
 function start(list,i){queue=list.slice();pos=i;run()}
-function run(){clearTimeout(skipT);note('');const c=queue[pos];armed=false;go(c.v,c.s);nowBar();mark()}
+function run(){clearTimeout(skipT);note('');const c=queue[pos];armed=false;go(c.v,c.s);aim(c.z);nowBar();mark()}
 function step(d,keep){const n=pos+d;if(n<0)return;if(n>=queue.length){if(ready)player.pauseVideo();stop();toast('모두 재생했어요');return}pos=n;const old=$('note').cloneNode(true);run();if(keep){$('note').replaceWith(old)}}
-function stop(){clearTimeout(skipT);queue=[];pos=-1;armed=false;nowBar();mark()}
+function stop(){clearTimeout(skipT);queue=[];pos=-1;armed=false;$('keep').hidden=true;nowBar();mark()}
 function nowBar(){const c=queue[pos];$('now').textContent=c?(pos+1)+'/'+queue.length+'  '+(c.memo||c.who||'장면'):vid?'영상 보는 중':'재생 중인 장면 없음';$('prev').disabled=pos<1;$('next').disabled=pos<0||pos>=queue.length-1}
 /* 앞 장면의 시간이 잠깐 남아 있을 수 있어, 구간 안에 들어온 것을 확인한 뒤에만 끝을 판정 */
 setInterval(()=>{const c=queue[pos];if(!c||!ready)return;const d=player.getVideoData&&player.getVideoData();if(d&&d.video_id&&d.video_id!==c.v)return;const t=time();if(!armed){if(t>=c.s-1.5&&t<c.e)armed=true}else if(t>=c.e)step(1)},200);
 $('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
 
+/* 느린 재생과 확대: 유튜브 화면은 읽을 수 없어, 확대 위치는 사람이 정한다 */
+let zoom={k:1,x:50,y:30},slow=false;
+function setSlow(on){if(on&&!ready||on===slow)return;slow=on;player.setPlaybackRate(on?+$('rate').value:1);$('slowMark').hidden=!on;$('slowMark').textContent=$('rate').value+'배'}
+{const b=$('hold');b.onpointerdown=e=>{try{b.setPointerCapture(e.pointerId)}catch{}setSlow(true)};b.onpointerup=b.onpointercancel=b.onlostpointercapture=()=>setSlow(false);b.oncontextmenu=e=>e.preventDefault();
+ b.onkeydown=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();setSlow(true)}};b.onkeyup=b.onblur=()=>setSlow(false);addEventListener('blur',()=>setSlow(false))}
+function look(){const s=$('player').style;s.transformOrigin=zoom.x+'% '+zoom.y+'%';s.transform=zoom.k>1?'scale('+zoom.k+')':'';$('zoom').value=String(zoom.k);$('pad').hidden=zoom.k===1;
+  const c=queue[pos];$('keep').hidden=!c||JSON.stringify(cz(zoom))===JSON.stringify(c.z||null)}
+function aim(z){zoom=cz(z)||{k:1,x:50,y:30};look()}
+$('zoom').onchange=()=>{const first=zoom.k===1;zoom.k=+$('zoom').value;look();if(first&&zoom.k>1)toast('영상을 끌어서 위치를 맞추세요')};
+$('keep').onclick=()=>{const q=queue[pos],c=q&&clips.find(c=>c.id===q.id);if(!c)return;c.z=q.z=cz(zoom);if(store())toast('다음부터 이 위치로 재생해요');look();draw()};
+{const d=$('pad');let g=null,t;const end=()=>{if(!g)return;clearTimeout(t);const tap=!g.moved&&!slow;setSlow(false);g=null;if(tap&&ready)player.getPlayerState()===1?player.pauseVideo():player.playVideo()};
+ d.onpointerdown=e=>{if(g)return;try{d.setPointerCapture(e.pointerId)}catch{}g={id:e.pointerId,x:e.clientX,y:e.clientY,zx:zoom.x,zy:zoom.y,moved:false};t=setTimeout(()=>{if(g&&!g.moved)setSlow(true)},350)};
+ d.onpointermove=e=>{if(!g||e.pointerId!==g.id)return;const dx=e.clientX-g.x,dy=e.clientY-g.y;if(!g.moved&&Math.hypot(dx,dy)<8)return;if(!g.moved){g.moved=true;clearTimeout(t)}
+  const f=100/(zoom.k-1),cl=v=>Math.round(Math.min(100,Math.max(0,v))*10)/10;zoom.x=cl(g.zx-dx/d.clientWidth*f);zoom.y=cl(g.zy-dy/d.clientHeight*f);look()};
+ d.onpointerup=d.onpointercancel=end;d.oncontextmenu=e=>e.preventDefault()}
+
 /* 장면 담기 */
-$('openForm').onsubmit=e=>{e.preventDefault();const p=parseUrl($('url').value);if(!p){note('유튜브 주소가 맞는지 확인해 주세요.');return}note('');reset();stop();go(p.v,p.t);nowBar();$('url').value='';$('url').blur()};
+$('openForm').onsubmit=e=>{e.preventDefault();const p=parseUrl($('url').value);if(!p){note('유튜브 주소가 맞는지 확인해 주세요.');return}note('');reset();stop();go(p.v,p.t);aim();nowBar();$('url').value='';$('url').blur()};
 function setNow(f){const t=time();if(!Number.isFinite(t)){toast('영상이 열린 뒤에 눌러 주세요');return}$(f).value=fmt(t)}
 $('setS').onclick=()=>{if(pos>=0&&!editing)stop();setNow('s');$('e').value=''};
 $('setE').onclick=()=>setNow('e');
@@ -178,11 +203,12 @@ $('cancel').onclick=reset;
 $('clipForm').onsubmit=ev=>{ev.preventDefault();const s=sec($('s').value),e=sec($('e').value);
   if(!Number.isFinite(s)||!Number.isFinite(e)){toast('시작과 끝 시간을 넣어 주세요');return}
   if(e<=s){toast('끝이 시작보다 뒤여야 해요');return}
-  const f={s,e,who:$('who').value.trim(),memo:$('memo').value.trim(),tags:tagList()};
+  const f={s,e,who:$('who').value.trim(),memo:$('memo').value.trim(),tags:tagList(),z:cz(zoom)};
   if(editing){const c=clips.find(c=>c.id===editing);if(c)Object.assign(c,f)}else clips.push({id:uid(),v:vid,at:Date.now(),...f});
   if(store())toast(editing?'수정했어요':'장면을 저장했어요');reset();draw()};
 $('bulkGo').onclick=()=>{const T='(\\d+(?::\\d{1,2}){1,2})',re=new RegExp('^\\D{0,4}?'+T+'(?:\\s*[~\\-–—]\\s*'+T+')?\\s*(.*)$'),bad=[],add=[];
-  for(const l of $('bulk').value.split('\n')){if(!l.trim())continue;const m=l.trim().match(re),s=m?sec(m[1]):NaN,e=m&&m[2]?sec(m[2]):s+20;if(!(e>s)){bad.push(l);continue}add.push({id:uid(),v:vid,s,e,who:$('who').value.trim(),memo:m[3].replace(/^[)\]\-–:\s]+/,''),tags:tagList(),at:Date.now()+add.length})}
+  for(const l of $('bulk').value.split('\n')){if(!l.trim())continue;const m=l.trim().match(re),s=m?sec(m[1]):NaN,e=m&&m[2]?sec(m[2]):s+20;if(!(e>s)){bad.push(l);continue}const w=m[3].match(/\[\s*(왼쪽|가운데|오른쪽)\s*\]/),z=w?{k:2,x:{왼쪽:0,가운데:50,오른쪽:100}[w[1]],y:30}:null;
+    add.push({id:uid(),v:vid,s,e,z,who:$('who').value.trim(),memo:m[3].replace(w?w[0]:'','').replace(/^[)\]\-–:\s]+/,'').trim(),tags:tagList(),at:Date.now()+add.length})}
   if(!add.length&&!bad.length){toast('시간 목록을 넣어 주세요');return}
   clips.push(...add);$('bulk').value=bad.join('\n');store();draw();toast(add.length+'개 저장'+(bad.length?', 읽지 못한 '+bad.length+'줄은 남겨 뒀어요':'했어요'))};
 
@@ -196,11 +222,11 @@ function draw(){const who=[...new Set(clips.map(c=>c.who).filter(Boolean))].sort
   const a=shown();$('count').textContent=clips.length?a.length+'개':'';$('playAll').disabled=$('shuffle').disabled=!a.length;
   $('list').replaceChildren(...a.map((c,i)=>{const li=el('li');li.dataset.id=c.id;
     const p=el('button',null,'play');p.setAttribute('aria-label',(c.memo||c.who||'장면')+' 재생');const im=el('img');im.src='https://i.ytimg.com/vi/'+c.v+'/mqdefault.jpg';im.alt='';im.loading='lazy';p.append(im,el('span',fmt(c.e-c.s)));p.onclick=()=>start(shown(),i);
-    const d=el('div');d.append(el('b',c.memo||c.who||'이름 없는 장면'),el('p',[c.memo?c.who:'',fmt(c.s)+'~'+fmt(c.e)].filter(Boolean).join(' · '),'dim'));
+    const d=el('div');d.append(el('b',c.memo||c.who||'이름 없는 장면'),el('p',[c.memo?c.who:'',fmt(c.s)+'~'+fmt(c.e),c.z?'확대 '+c.z.k+'배':''].filter(Boolean).join(' · '),'dim'));
     if(titles[c.v])d.append(el('p',titles[c.v],'dim'));if(c.tags.length)d.append(el('p',c.tags.map(t=>'#'+t).join(' '),'dim'));
     const r=el('div',null,'row'),one=el('button','이 장면만'),ed=el('button','수정'),del=el('button','삭제');
     one.onclick=()=>start([c],0);
-    ed.onclick=()=>{stop();go(c.v,c.s);nowBar();editing=c.id;$('s').value=fmt(c.s);$('e').value=fmt(c.e);$('who').value=c.who;$('memo').value=c.memo;$('tags').value=c.tags.join(', ');$('edTitle').textContent='장면 수정';$('save').textContent='수정 저장';$('cancel').hidden=false;scrollTo({top:0})};
+    ed.onclick=()=>{stop();go(c.v,c.s);aim(c.z);nowBar();editing=c.id;$('s').value=fmt(c.s);$('e').value=fmt(c.e);$('who').value=c.who;$('memo').value=c.memo;$('tags').value=c.tags.join(', ');$('edTitle').textContent='장면 수정';$('save').textContent='수정 저장';$('cancel').hidden=false;scrollTo({top:0})};
     del.onclick=()=>{const k=clips.indexOf(c);if(k<0)return;clips.splice(k,1);if(editing===c.id)reset();store();draw();toast('장면을 삭제했어요',()=>{clips.splice(k,0,c);store();draw()})};
     r.append(one,ed,del);li.append(p,d,r);return li}));
   if(!a.length)$('list').append(el('p',clips.length?'조건에 맞는 장면이 없어요.':'아직 모은 장면이 없어요. 영상을 열고 등장과 퇴장을 눌러 보세요.','dim'));
